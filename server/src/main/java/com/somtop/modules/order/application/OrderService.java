@@ -311,6 +311,7 @@ public class OrderService {
         if (previous != null) return repeatCreate(previous, player, req, packageConfirmed, drinkOrder, packageType);
         long total = 0, drinkUnits = 0;
         Long drinkCardItemId = null;
+        String cardType = null;
         List<ItemSnapshot> snapshots = new ArrayList<>();
         for (ItemInput in : req.items()) {
             if (in.quantity() == null || in.quantity() <= 0 || in.quantity() > 99) {
@@ -324,10 +325,10 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "套餐须由荷官确认 POS 已收款");
             }
             if (drinkOrder && !"PRODUCT".equals(item.itemType)) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "顾客酒卡订单仅允许普通饮品，套餐须走 POS 确认");
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "顾客扣卡订单仅允许普通饮品，套餐须走 POS 确认");
             }
             if (!drinkOrder && !packageConfirmed && "PRODUCT".equals(item.itemType)) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "饮品只能由顾客使用酒卡下单，不能创建现金订单");
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "饮品只能由顾客使用结算卡下单，不能创建现金订单");
             }
             SkuEntity sku = null;
             if (in.skuId() != null) {
@@ -338,21 +339,27 @@ public class OrderService {
             if (drinkOrder) {
                 if (sku == null || sku.unitsPrice == null || sku.unitsPrice <= 0
                         || sku.drinkCardItemId == null) {
-                    throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品规格尚未配置有效的酒卡价格");
+                    throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品规格尚未配置有效的卡价");
                 }
                 ItemEntity card = catalogItemMapper.findOne(sku.drinkCardItemId, TenantContext.tenantId(), TenantContext.storeId());
-                if (card == null || !"DRINK_CARD".equals(card.itemType) || card.sellStatus == null || card.sellStatus != 1) {
-                    throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品结算酒卡不存在或已停用");
+                if (card == null || !isCardOrder(card.itemType) || card.sellStatus == null || card.sellStatus != 1) {
+                    throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品结算卡不存在或已停用");
                 }
                 if (drinkCardItemId != null && !drinkCardItemId.equals(sku.drinkCardItemId)) {
-                    throw new BusinessException(ErrorCode.BAD_REQUEST, "不同酒卡请分单结算");
+                    throw new BusinessException(ErrorCode.BAD_REQUEST, "不同结算卡请分单下单");
+                }
+                if ((in.expectedCardId() != null && !in.expectedCardId().equals(sku.drinkCardItemId))
+                        || (in.expectedUnitPrice() != null && !in.expectedUnitPrice().equals(sku.unitsPrice))
+                        || ("GAME_CARD".equals(card.itemType) && in.expectedCardId() == null)) {
+                    throw new BusinessException(ErrorCode.BAD_REQUEST, "规格卡种或价格已更新，请刷新菜单后重新选购");
                 }
                 drinkCardItemId = sku.drinkCardItemId;
+                cardType = card.itemType;
                 try {
                     cardUnits = Math.multiplyExact(sku.unitsPrice, in.quantity().longValue());
                     drinkUnits = Math.addExact(drinkUnits, cardUnits);
                 } catch (ArithmeticException e) {
-                    throw new BusinessException(ErrorCode.BAD_REQUEST, "酒卡核销数量超出允许范围");
+                    throw new BusinessException(ErrorCode.BAD_REQUEST, "扣卡数量超出允许范围");
                 }
             } else {
                 price = sku != null && sku.cashPriceCent != null ? sku.cashPriceCent : 0L;
@@ -368,7 +375,7 @@ public class OrderService {
         order.playerId = player.id; order.status = drinkOrder ? 1 : 0; order.totalCent = total;
         order.drinkCardItemId = drinkCardItemId; order.drinkCardUnits = drinkUnits;
         Map<String, Object> seat = drinkOrder ? customerAppService.currentSeat() : Map.of();
-        order.deliveryType = drinkOrder ? "DRINK_CARD" : (packageConfirmed && packageType != null ? packageType : req.deliveryType());
+        order.deliveryType = drinkOrder ? cardType : (packageConfirmed && packageType != null ? packageType : req.deliveryType());
         order.deliveryPosition = drinkOrder ? drinkDeliveryPosition(req, seat) : req.deliveryPosition();
         if (seat != null && !seat.isEmpty()) {
             order.deliveryBattleId = ((Number) seat.get("battleId")).longValue();
@@ -391,11 +398,16 @@ public class OrderService {
         }
         if (drinkOrder) {
             assetService.consumeItemForBiz(order.tenantId, order.storeId, order.playerId, drinkCardItemId, drinkUnits,
-                    "DRINK_ORDER", "ORDER-" + order.id, idemKey + ":card", "饮品酒卡核销");
+                    "GAME_CARD".equals(cardType) ? "GAME_CARD_ORDER" : "DRINK_ORDER", "ORDER-" + order.id,
+                    idemKey + ":card", "GAME_CARD".equals(cardType) ? "饮品游戏卡核销" : "饮品酒卡核销");
         }
         auditService.record("ORDER_CREATE", "ORDER", order.id, 1, Map.of("playerId", player.id, "totalCent", total,
                 "deliveryType", order.deliveryType == null ? "" : order.deliveryType, "drinkCardUnits", drinkUnits));
         return detail(order.id);
+    }
+
+    private boolean isCardOrder(String type) {
+        return "DRINK_CARD".equals(type) || "GAME_CARD".equals(type);
     }
 
     String drinkDeliveryPosition(CreateOrderRequest req) {
@@ -417,12 +429,12 @@ public class OrderService {
 
     private OrderDetailVO repeatCreate(OrderEntity previous, PlayerEntity player, CreateOrderRequest req,
                                        boolean packageConfirmed, boolean drinkOrder, String packageType) {
-        String expectedType = drinkOrder ? "DRINK_CARD" : packageConfirmed ? packageType : previous.deliveryType;
+        String expectedType = packageConfirmed ? packageType : previous.deliveryType;
         if (!previous.tenantId.equals(TenantContext.tenantId()) || !previous.storeId.equals(TenantContext.storeId())
                 || !previous.playerId.equals(player.id) || !Objects.equals(expectedType, previous.deliveryType)
-                || (drinkOrder && !"DRINK_CARD".equals(previous.deliveryType))
+                || (drinkOrder && !isCardOrder(previous.deliveryType))
                 || (!drinkOrder && !packageConfirmed
-                    && ("DRINK_CARD".equals(previous.deliveryType) || "PACKAGE_POS".equals(previous.deliveryType) || "PACKAGE_ONLINE".equals(previous.deliveryType)))
+                    && (isCardOrder(previous.deliveryType) || "PACKAGE_POS".equals(previous.deliveryType) || "PACKAGE_ONLINE".equals(previous.deliveryType)))
                 || (!drinkOrder && packageConfirmed && !Objects.equals(expectedType, previous.deliveryType))) {
             throw new BusinessException(ErrorCode.IDEMPOTENT_CONFLICT, "幂等键已用于其他顾客或订单类型");
         }
@@ -448,8 +460,8 @@ public class OrderService {
         // 迁移前的 PICKUP 饮品单仍可能待付款，不能通过旧订单入口绕过酒卡结算。
         boolean hasProduct = itemMapper.listByOrder(order.tenantId, order.storeId, order.id).stream()
                 .anyMatch(line -> isProductLine(line, order));
-        if ("DRINK_CARD".equals(order.deliveryType) || hasProduct) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品仅支持酒卡核销，禁止现金/POS/钱包/欠费等收款");
+        if (isCardOrder(order.deliveryType) || hasProduct) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品仅支持按规格扣卡，禁止现金/POS/钱包/欠费等收款");
         }
         if ("PACKAGE_ONLINE".equals(order.deliveryType)) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "在线支付订单由支付成功通知自动入账，不能手工收款");
@@ -503,9 +515,9 @@ public class OrderService {
         if ("PACKAGE_ONLINE".equals(order.deliveryType)) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "在线支付订单由系统自动发放权益，不能手工确认送达");
         }
-        boolean drink = "DRINK_CARD".equals(order.deliveryType);
+        boolean drink = isCardOrder(order.deliveryType);
         if (drink && (order.status != 1 || order.drinkCardUnits == null || order.drinkCardUnits <= 0)) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "酒卡核销状态不完整，不能交付");
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "扣卡状态不完整，不能交付");
         }
         if (!drink) {
             long paid = paymentMapper.paid(order.tenantId, order.storeId, order.id);
@@ -524,7 +536,7 @@ public class OrderService {
         OrderEntity order = lock(id);
         if ("PACKAGE_POS".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "套餐退款及返卡规则待确认，请联系管理员处理");
         if ("PACKAGE_ONLINE".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "在线套餐退款及返卡规则待确认，请联系管理员处理");
-        if ("DRINK_CARD".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品取消、返卡及有效期规则待商家确认，当前不允许自动取消或返卡");
+        if (isCardOrder(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品取消、返卡及有效期规则待商家确认，当前不允许自动取消或返卡");
         if (order.status == 3 || order.status == 4) return detail(id);
         long paid = paymentMapper.paid(order.tenantId, order.storeId, order.id);
         if (paid > 0) {
@@ -545,7 +557,7 @@ public class OrderService {
         OrderEntity order = lock(id);
         if ("PACKAGE_POS".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "套餐退款及返卡规则待确认，请联系管理员处理");
         if ("PACKAGE_ONLINE".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "在线套餐退款及返卡规则待确认，请联系管理员处理");
-        if ("DRINK_CARD".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品取消、返卡及有效期规则待商家确认，禁止现金退款或自动返卡");
+        if (isCardOrder(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品取消、返卡及有效期规则待商家确认，禁止现金退款或自动返卡");
         long paid = paymentMapper.paid(order.tenantId, order.storeId, order.id);
         long refunded = refundMapper.refunded(order.tenantId, order.storeId, order.id);
         long amount = req.amountCent() == null ? paid - refunded : req.amountCent();

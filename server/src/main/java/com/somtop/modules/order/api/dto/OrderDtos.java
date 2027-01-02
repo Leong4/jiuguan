@@ -13,7 +13,11 @@ import java.util.List;
 public final class OrderDtos {
     private OrderDtos() {}
 
-    public record ItemInput(@NotNull Long itemId, Long skuId, @NotNull Integer quantity) {}
+    public record ItemInput(@NotNull Long itemId, Long skuId, @NotNull Integer quantity, Long expectedCardId, Long expectedUnitPrice) {
+        public ItemInput(Long itemId, Long skuId, Integer quantity) {
+            this(itemId, skuId, quantity, null, null);
+        }
+    }
     public record CreateOrderRequest(String playerSid, @NotEmpty List<ItemInput> items,
                                      String deliveryType, String deliveryPosition, String remark) {}
     public record PayRequest(@NotBlank String method, Long ticketItemId, Integer ticketQty, String remark) {}

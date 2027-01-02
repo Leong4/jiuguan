@@ -75,8 +75,11 @@ class DrinkCardOrderTest {
         service.requireDealerOrderScope(56L);
     }
 
-    @Test void rejectsCashPaymentCancellationAndRefundForDrinkOrder() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"DRINK_CARD", "GAME_CARD"})
+    void rejectsCashPaymentCancellationAndRefundForCardOrder(String type) {
         OrderEntity order = drinkOrder();
+        order.deliveryType = type;
         when(orderMapper.lock(55L, 1L, 11L)).thenReturn(order);
 
         assertThrows(BusinessException.class, () -> service.pay(55L,

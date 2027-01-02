@@ -227,8 +227,8 @@ public class CatalogService {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "饮品规格必须选择结算酒卡");
             }
             ItemEntity card = itemMapper.findOne(sku.drinkCardItemId(), TenantContext.tenantId(), TenantContext.storeId());
-            if (card == null || !"DRINK_CARD".equals(card.itemType) || card.sellStatus == null || card.sellStatus != 1) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "结算酒卡不存在、跨店或已停用");
+            if (card == null || !isStoreCard(card.itemType) || card.sellStatus == null || card.sellStatus != 1) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "结算卡不存在、跨店或已停用");
             }
         }
     }

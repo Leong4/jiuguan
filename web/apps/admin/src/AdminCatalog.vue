@@ -45,6 +45,13 @@ const settlementCard = computed(() => {
   const cards = items.value.filter(i => i.itemType === 'DRINK_CARD' && i.isCore === 1 && i.sellStatus === 1)
   return cards.length === 1 ? cards[0] : null
 })
+const settlementOptions = computed(() => {
+  const games = items.value.filter(i => i.itemType === 'GAME_CARD' && i.sellStatus === 1)
+  return [settlementCard.value, games.length === 1 ? games[0] : null].filter(Boolean)
+})
+function gamePrice(cardId:any) {
+  return items.value.some(i => i.id === cardId && i.itemType === 'GAME_CARD')
+}
 const currencyItems = computed(() => items.value.filter(i => ['GAME_CARD','DRINK_CARD','PRODUCT','PACKAGE'].includes(i.itemType)))
 const itemName = (id:number) => items.value.find(i=>i.id===id)?.name || String(id)
 function money(c:any){ return c === null || c === undefined || c === '' ? '—' : '¥' + (Number(c)/100).toFixed(2) }
@@ -62,27 +69,27 @@ function openItem(i?: any) {
   editingItem.value = i || null
   const sku = i?.skus?.[0]
   productSkus.value = i?.itemType === 'PRODUCT' && i?.skus?.length
-    ? i.skus.map((s:any) => ({ skuCode:s.skuCode || '', specText:friendlySpec(s.specsJson), cardPrice:formatCardPrice(s.unitsPrice), drinkCardItemId:s.drinkCardItemId ?? null }))
-    : [{ skuCode:'', specText:'', cardPrice:'', drinkCardItemId:settlementCard.value?.id ?? null }]
-  itemForm.value = i ? { categoryId:i.categoryId ?? null, itemType:i.itemType, name:i.name, description:i.description || '', iconUrl:i.iconUrl || '', skuCode:sku?.skuCode || '', specsJson:sku?.specsJson || '', cashYuan: sku?.cashPriceCent != null ? (sku.cashPriceCent/100).toFixed(2) : '', unitsPrice: sku?.unitsPrice ?? '', drinkCardItemId:sku?.drinkCardItemId ?? settlementCard.value?.id ?? null, sellStatus:i.sellStatus ?? 1, sort:i.sort ?? 0, components:(i.components||[]).map((c:any)=>({...c})), optionGroups:(i.optionGroups||[]).map((g:any)=>({...g, values:(g.values||[]).join('\n')})) } : { categoryId:activeCat.value, itemType:'PRODUCT', name:'', description:'', iconUrl:'', skuCode:'', specsJson:'', cashYuan:'', unitsPrice:'', drinkCardItemId:settlementCard.value?.id ?? null, sellStatus:1, sort:(items.value.length+1)*10, components:[], optionGroups:[] }
+    ? i.skus.map((s:any) => ({ skuCode:s.skuCode || '', specText:friendlySpec(s.specsJson), cardPrice:gamePrice(s.drinkCardItemId) ? String(s.unitsPrice) : formatCardPrice(s.unitsPrice), drinkCardItemId:s.drinkCardItemId ?? null }))
+    : [{ skuCode:'', specText:'', cardPrice:'', drinkCardItemId:settlementOptions.value[0]?.id ?? null }]
+  itemForm.value = i ? { categoryId:i.categoryId ?? null, itemType:i.itemType, name:i.name, description:i.description || '', iconUrl:i.iconUrl || '', skuCode:sku?.skuCode || '', specsJson:sku?.specsJson || '', cashYuan: sku?.cashPriceCent != null ? (sku.cashPriceCent/100).toFixed(2) : '', unitsPrice: sku?.unitsPrice ?? '', drinkCardItemId:sku?.drinkCardItemId ?? settlementOptions.value[0]?.id ?? null, sellStatus:i.sellStatus ?? 1, sort:i.sort ?? 0, components:(i.components||[]).map((c:any)=>({...c})), optionGroups:(i.optionGroups||[]).map((g:any)=>({...g, values:(g.values||[]).join('\n')})) } : { categoryId:activeCat.value, itemType:'PRODUCT', name:'', description:'', iconUrl:'', skuCode:'', specsJson:'', cashYuan:'', unitsPrice:'', drinkCardItemId:settlementOptions.value[0]?.id ?? null, sellStatus:1, sort:(items.value.length+1)*10, components:[], optionGroups:[] }
   itemModal.value = true
 }
 async function saveItem() {
   if (!itemForm.value.name.trim()) { err.value='请输入商品名称'; return }
   try {
     if (itemForm.value.itemType === 'PRODUCT') {
-      if (!settlementCard.value) { err.value='请先核对本店的核心酒卡配置'; return }
+      if (productSkus.value.some(s => !settlementOptions.value.some(c => c.id === s.drinkCardItemId))) { err.value='请为每个规格选择本店已启用的结算卡'; return }
       const invalidCardPrice = productSkus.value.some(s => {
         const price = Number(s.cardPrice)
-        return !Number.isFinite(price) || price <= 0 || Math.abs(price * 2 - Math.round(price * 2)) > 1e-9
+        return !Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(gamePrice(s.drinkCardItemId) ? price : price * 2)
       })
       if (!productSkus.value.length || invalidCardPrice) {
-        err.value='饮品每个规格都须填写 0.5 张为单位的酒卡价'; return
+        err.value='游戏卡请填正整数张，酒卡请按 0.5 张递增'; return
       }
     }
     const hasSku = itemForm.value.itemType === 'PACKAGE' || itemForm.value.cashYuan !== '' || itemForm.value.unitsPrice !== ''
     const skus = itemForm.value.itemType === 'PRODUCT'
-      ? productSkus.value.map((s,idx) => ({ skuCode:s.skuCode.trim() || `SKU-${editingItem.value?.id || 'NEW'}-${idx+1}`, specsJson:s.specText?.trim() ? JSON.stringify(s.specText.trim()) : null, cashPriceCent:null, unitsPrice:Math.round(Number(s.cardPrice) * 1000), drinkCardItemId:settlementCard.value.id }))
+      ? productSkus.value.map((s,idx) => ({ skuCode:s.skuCode.trim() || `SKU-${editingItem.value?.id || 'NEW'}-${idx+1}`, specsJson:s.specText?.trim() ? JSON.stringify(s.specText.trim()) : null, cashPriceCent:null, unitsPrice:Number(s.cardPrice) * (gamePrice(s.drinkCardItemId) ? 1 : 1000), drinkCardItemId:s.drinkCardItemId }))
       : hasSku ? [{ skuCode:itemForm.value.skuCode || 'SKU-'+(editingItem.value?.id || 'NEW'), specsJson:itemForm.value.specsJson || null, cashPriceCent: itemForm.value.cashYuan === '' ? null : Math.round(Number(itemForm.value.cashYuan)*100), unitsPrice: itemForm.value.unitsPrice === '' ? null : Number(itemForm.value.unitsPrice), drinkCardItemId:null }] : []
     const body:any = { categoryId:itemForm.value.categoryId || null, itemType:itemForm.value.itemType, name:itemForm.value.name, description:itemForm.value.description, iconUrl:itemForm.value.iconUrl, sellStatus:Number(itemForm.value.sellStatus), sort:Number(itemForm.value.sort)||0, skus, components:itemForm.value.itemType==='PACKAGE' ? itemForm.value.components : [] }
     body.optionGroups = (itemForm.value.optionGroups||[]).map((g:any)=>({name:g.name,selectionType:Number(g.selectionType)||1,sort:Number(g.sort)||0,values:String(g.values||'').split('\n').map((v:string)=>v.trim()).filter(Boolean)}))
@@ -98,7 +105,7 @@ async function move(i:any, delta:number) {
 }
 function addSpec(){ itemForm.value.optionGroups.push({name:'',selectionType:1,values:'',sort:(itemForm.value.optionGroups.length+1)*10}) }
 function removeSpec(i:number){ itemForm.value.optionGroups.splice(i,1) }
-function addProductSku(){ productSkus.value.push({skuCode:'',specText:'',cardPrice:'',drinkCardItemId:settlementCard.value?.id ?? null}) }
+function addProductSku(){ productSkus.value.push({skuCode:'',specText:'',cardPrice:'',drinkCardItemId:settlementOptions.value[0]?.id ?? null}) }
 function removeProductSku(i:number){ productSkus.value.splice(i,1) }
 function addComponent() { itemForm.value.components.push({ compItemId:currencyItems.value[0]?.id || null, compType:currencyItems.value[0]?.itemType === 'GAME_CARD' ? 'GAME_CARD' : (currencyItems.value[0]?.itemType || 'DRINK_CARD'), quantity:1, expireDays:30 }) }
 function removeComponent(i:number){ itemForm.value.components.splice(i,1) }
@@ -136,8 +143,8 @@ onMounted(async()=>{ const cached=readCatalogCache(); if(cached) load(); else aw
         </aside>
         <section class="items-side">
           <div class="st-panel-head"><div><h2>{{ activeCat===null ? '全部商品' : visibleCategories.find(c=>c.id===activeCat)?.name }} <span class="st-tiny">{{ filtered.length }} 项</span></h2></div><div class="st-inline"><input class="st-input" placeholder="搜索商品" style="width:160px" /><button class="st-btn primary sm" @click="openItem()">+ 新增商品</button></div></div>
-          <div class="st-table-wrap"><table class="st-table"><thead><tr><th>顺序</th><th>图标</th><th>商品名称</th><th>简介</th><th title="套餐使用现金价">现金价</th><th title="普通商品使用酒卡价">酒卡价</th><th>状态</th><th>操作</th></tr></thead><tbody>
-            <tr v-for="(i,idx) in filtered" :key="i.id"><td><button class="sortbtn" :disabled="idx===0" @click="move(i,-1)">▲</button><button class="sortbtn" :disabled="idx===filtered.length-1" @click="move(i,1)">▼</button></td><td><div class="icon-box"><img v-if="i.iconUrl" :src="i.iconUrl" alt="" /><span v-else>♠</span></div></td><td><b>{{ i.name }}</b><div class="st-tiny">{{ i.itemType }}</div></td><td class="desc">{{ i.description || '—' }}</td><td>{{ i.itemType==='PACKAGE' ? money(i.skus?.[0]?.cashPriceCent) : '—' }}</td><td>{{ i.itemType==='PRODUCT' ? ((i.skus?.length || 0)>1 ? `${i.skus.length} 个规格` : units(i.skus?.[0]?.unitsPrice)) : '—' }}</td><td><span class="st-tag" :class="i.sellStatus===1?'green':'gray'">{{ sellText(i) }}</span></td><td><button class="st-btn link" @click="openItem(i)">编辑</button><button class="st-btn link" @click="openItem(i); chooseUpload('item')">上传图片</button><button v-if="i.itemType!=='GAME_CARD'" class="st-btn link danger-text" @click="disable(i)">删除</button><span v-else class="st-tiny" title="游戏卡是比赛入场凭证，不能删除">不可删除</span></td></tr>
+          <div class="st-table-wrap"><table class="st-table"><thead><tr><th>顺序</th><th>图标</th><th>商品名称</th><th>简介</th><th title="套餐使用现金价">现金价</th><th title="按规格使用游戏卡或酒卡">卡价</th><th>状态</th><th>操作</th></tr></thead><tbody>
+            <tr v-for="(i,idx) in filtered" :key="i.id"><td><button class="sortbtn" :disabled="idx===0" @click="move(i,-1)">▲</button><button class="sortbtn" :disabled="idx===filtered.length-1" @click="move(i,1)">▼</button></td><td><div class="icon-box"><img v-if="i.iconUrl" :src="i.iconUrl" alt="" /><span v-else>♠</span></div></td><td><b>{{ i.name }}</b><div class="st-tiny">{{ i.itemType }}</div></td><td class="desc">{{ i.description || '—' }}</td><td>{{ i.itemType==='PACKAGE' ? money(i.skus?.[0]?.cashPriceCent) : '—' }}</td><td>{{ i.itemType==='PRODUCT' ? ((i.skus?.length || 0)>1 ? `${i.skus.length} 个规格` : gamePrice(i.skus?.[0]?.drinkCardItemId) ? i.skus[0].unitsPrice + ' 游戏卡' : units(i.skus?.[0]?.unitsPrice)) : '—' }}</td><td><span class="st-tag" :class="i.sellStatus===1?'green':'gray'">{{ sellText(i) }}</span></td><td><button class="st-btn link" @click="openItem(i)">编辑</button><button class="st-btn link" @click="openItem(i); chooseUpload('item')">上传图片</button><button v-if="i.itemType!=='GAME_CARD'" class="st-btn link danger-text" @click="disable(i)">删除</button><span v-else class="st-tiny" title="游戏卡是比赛入场凭证，不能删除">不可删除</span></td></tr>
           </tbody></table><div v-if="!filtered.length" class="st-empty" style="margin:12px">该品类暂无商品，点击「新增商品」开始配置。</div></div>
         </section>
       </div>
@@ -155,7 +162,7 @@ onMounted(async()=>{ const cached=readCatalogCache(); if(cached) load(); else aw
       <div class="form-row"><label>商品名称</label><input v-model="itemForm.name" class="st-input" maxlength="40" placeholder="商品名称"/></div>
       <div class="form-row"><label>商品简介</label><textarea v-model="itemForm.description" class="st-input" maxlength="120" placeholder="商品简介" style="height:60px;width:100%;padding:8px"/></div>
       <div v-if="editingItem?.itemType==='GAME_CARD'" class="st-tiny" style="margin-bottom:8px">游戏卡是比赛入场凭证，不能修改类型或停用。</div>
-      <div v-if="itemForm.itemType==='PRODUCT'" class="st-panel inner"><div class="st-panel-head"><b>饮品规格与酒卡价</b><button class="st-btn ghost sm" @click="addProductSku">+ 新增规格</button></div><div class="st-tiny">按张填写酒卡价（0.5 张一档）；每个规格单独设价，编辑时会保留全部规格。</div><div v-for="(s,idx) in productSkus" :key="idx" class="product-sku"><div class="st-panel-head"><b>规格 {{ idx+1 }}</b><button class="st-btn link danger-text" @click="removeProductSku(idx)">删除规格</button></div><div class="form-grid"><div class="form-row"><label>规格编码（选填）</label><input v-model="s.skuCode" class="st-input" maxlength="40" placeholder="可留空"/><div class="st-tiny" style="margin-top:4px">内部识别用，例如 WATER-500ML；留空会自动生成，不展示给顾客。</div></div><div class="form-row"><label>规格说明（选填）</label><input v-model="s.specText" class="st-input" maxlength="60" placeholder="如：大杯"/><div class="st-tiny" style="margin-top:4px">如大杯 / 500ml / 整瓶；顾客点单时显示这段文字，留空显示“标准规格”。</div></div><div class="form-row"><label>每件酒卡价（张）</label><input v-model="s.cardPrice" class="st-input" type="number" min="0.5" step="0.5" placeholder="例如 1 或 1.5"/><div class="st-tiny" style="margin-top:4px">按张填写，每次加 0.5 张；顾客点单时按此扣减。</div></div><div class="form-row"><label>结算酒卡</label><span>{{ settlementCard ? '酒卡' : '请核对本店的核心酒卡配置' }}</span></div></div></div></div>
+      <div v-if="itemForm.itemType==='PRODUCT'" class="st-panel inner"><div class="st-panel-head"><b>饮品规格与卡价</b><button class="st-btn ghost sm" @click="addProductSku">+ 新增规格</button></div><div class="st-tiny">每个规格可选一种结算卡。游戏卡按整张，酒卡按半张计价，编辑时会保留全部规格。</div><div v-for="(s,idx) in productSkus" :key="idx" class="product-sku"><div class="st-panel-head"><b>规格 {{ idx+1 }}</b><button class="st-btn link danger-text" @click="removeProductSku(idx)">删除规格</button></div><div class="form-grid"><div class="form-row"><label>规格编码（选填）</label><input v-model="s.skuCode" class="st-input" maxlength="40" placeholder="可留空"/><div class="st-tiny" style="margin-top:4px">内部识别用，例如 WATER-500ML；留空会自动生成，不展示给顾客。</div></div><div class="form-row"><label>规格说明（选填）</label><input v-model="s.specText" class="st-input" maxlength="60" placeholder="如：大杯"/><div class="st-tiny" style="margin-top:4px">如大杯 / 500ml / 整瓶；顾客点单时显示这段文字，留空显示“标准规格”。</div></div><div class="form-row"><label>每件卡价（张）</label><input v-model="s.cardPrice" class="st-input" type="number" :min="gamePrice(s.drinkCardItemId) ? 1 : 0.5" :step="gamePrice(s.drinkCardItemId) ? 1 : 0.5" placeholder="例如 1 或 1.5"/><div class="st-tiny" style="margin-top:4px">顾客点单时按所选卡种扣减。</div></div><div class="form-row"><label>结算卡种</label><select class="st-select" v-model="s.drinkCardItemId"><option v-for="card in settlementOptions" :key="card.id" :value="card.id">{{ card.itemType === 'GAME_CARD' ? '游戏卡' : '酒卡' }}</option></select></div></div></div></div>
       <div v-if="itemForm.itemType!=='PRODUCT'" class="form-grid"><div class="form-row"><label>现金售价（元）</label><input v-model="itemForm.cashYuan" class="st-input" type="number" placeholder="套餐使用；饮品禁止现金价"/></div><div class="form-row"><label>每件酒卡价（Units）</label><input v-model="itemForm.unitsPrice" class="st-input" type="number" min="1" step="1" placeholder="1000=1 张"/></div></div>
       <div class="form-grid"><div class="form-row"><label>商品图片</label><div class="st-inline"><input v-model="itemForm.iconUrl" class="st-input" placeholder="图片 URL 或上传"/><button class="st-btn ghost sm" :disabled="uploadBusy" @click="chooseUpload('item')">{{ uploadBusy ? '上传中…' : '上传' }}</button><img v-if="itemForm.iconUrl" class="item-image-preview" :src="itemForm.iconUrl" alt="商品图片预览"/></div><div class="st-tiny" style="margin-top:4px">支持 PNG / JPEG / WebP，最大 5MB；上传后会在这里显示缩略图。</div></div><div class="form-row"><label>排序</label><input v-model.number="itemForm.sort" class="st-input" type="number"/></div></div>
       <div class="st-inline" style="margin:8px 0"><label class="st-tiny"><input v-model="itemForm.sellStatus" type="checkbox" :true-value="1" :false-value="0" :disabled="editingItem?.itemType==='GAME_CARD'"/> {{ editingItem?.itemType==='GAME_CARD' ? '入场凭证始终启用' : '是否售卖' }}</label></div>

@@ -234,7 +234,13 @@ function serviceItemIconPath(item: any) {
   const cat = serviceCategories.value.find((c: any) => Number(c.id) === Number(item?.categoryId))
   return categoryIconPath(cat?.name || '套餐')
 }
-function serviceUnitsText(units: any) {
+function gamePrice(cardId:any) {
+  return catalog.value.items?.some((i:any) => i.id === cardId && i.itemType === 'GAME_CARD')
+}
+const cartCardId = computed(() => cart.value[0]?.drinkCardItemId)
+const availableCards = computed(() => Number((gamePrice(cartCardId.value) ? myAssets.value.gameCardQty : myAssets.value.drinkCardUnits) || 0))
+function serviceUnitsText(units: any, cardId?:number) {
+  if (gamePrice(cardId)) return Number(units || 0) + ' 张游戏卡'
   const n = Number(units || 0) / 1000
   return `${Number.isInteger(n) ? n : Number(n.toFixed(2))} 张酒卡`
 }
@@ -323,7 +329,7 @@ function ensureOnline() {
 }
 function money(c: number | undefined | null) { return '¥' + ((c || 0) / 100).toFixed(2) }
 function orderStatusText(o: any) {
-  if (o.deliveryType === 'DRINK_CARD') return ({ 0: '核销处理中', 1: '待交付', 2: '已交付', 3: '已关闭', 4: '已退款' } as any)[o.status] || '—'
+  if (['DRINK_CARD','GAME_CARD'].includes(o.deliveryType)) return ({ 0: '核销处理中', 1: '待交付', 2: '已交付', 3: '已关闭', 4: '已退款' } as any)[o.status] || '—'
   return ({ 0: '待确认', 1: '处理中', 2: '已完成', 3: '已关闭', 4: '已退款' } as any)[o.status] || '—'
 }
 function cardUnits(units: number | null | undefined) { return `${((units || 0) / 1000).toFixed(1)} 张酒卡` }
@@ -1194,14 +1200,14 @@ async function submitManualSeat() {
   }
 }
 function addCart(item: any, sku: any) {
-  if (!sku || !sku.drinkCardItemId || !Number(sku.unitsPrice)) { error.value = '该规格尚未配置酒卡价格，请联系门店'; return }
-  if (cart.value.some(x => x.drinkCardItemId !== sku.drinkCardItemId)) { error.value = '不同酒卡请分单结算'; return }
+  if (!sku || !sku.drinkCardItemId || !Number(sku.unitsPrice)) { error.value = '该规格尚未配置卡价，请联系门店'; return }
+  if (cart.value.some(x => x.drinkCardItemId !== sku.drinkCardItemId)) { error.value = '不同结算卡请分单下单'; return }
   const key = `${item.id}:${sku.id}`
   const exists = cart.value.find(x => x.key === key)
   if (exists) exists.quantity = Math.min(99, exists.quantity + 1)
   else cart.value.push({ key, itemId: item.id, skuId: sku.id, name: item.name, spec: specText(sku), units: Number(sku.unitsPrice), drinkCardItemId: sku.drinkCardItemId, quantity: 1 })
   orderKey.value = ''
-  ok('已加入酒卡点单')
+  ok('已加入卡券点单')
 }
 function changeCartQuantity(x: any, delta: number) {
   x.quantity = Math.max(0, Math.min(99, x.quantity + delta))
@@ -1218,18 +1224,18 @@ async function submitOrder() {
     await loadCurrentSeat()
     if (!activeDeliveryPosition.value.trim()) { error.value = '请选择送达位置'; return }
     await loadAssets()
-    if (cartTotalUnits.value > Number(myAssets.value.drinkCardUnits || 0)) {
+    if (cartTotalUnits.value > availableCards.value) {
       drinkCardShortageOpen.value = true
       return
     }
     if (!orderKey.value) orderKey.value = newUuid()
-    const body = { items: cart.value.map(x => ({ itemId: x.itemId, skuId: x.skuId, quantity: x.quantity })),
+    const body = { items: cart.value.map(x => ({ itemId: x.itemId, skuId: x.skuId, quantity: x.quantity, expectedCardId:x.drinkCardItemId, expectedUnitPrice:x.units })),
       deliveryType: boundBooth.value?.storeId === storeId.value ? `BOOTH:${boundBooth.value.id}` : undefined,
       deliveryPosition: activeDeliveryPosition.value.trim(), remark: orderRemark.value.trim() }
     const res = await http.post<ApiResult<any>>('/v1/customer/orders', body, { headers: { 'Idempotency-Key': orderKey.value } })
     if (res.code !== 0) throw new Error(res.message)
     cart.value = []; orderKey.value = ''; orderRemark.value = ''; cartOpen.value = false
-    await Promise.all([loadOrders(), loadAssets(), loadHome()]); tab.value = 'order'; ok(`已核销 ${cardUnits(res.data.order.drinkCardUnits)}，等待荷官交付`)
+    await Promise.all([loadOrders(), loadAssets(), loadHome()]); tab.value = 'order'; ok(`已核销 ${res.data.order.deliveryType === 'GAME_CARD' ? res.data.order.drinkCardUnits + ' 张游戏卡' : cardUnits(res.data.order.drinkCardUnits)}，等待荷官交付`)
   } catch (e) {
     const message = (e as any)?.response?.data?.message || (e instanceof Error ? e.message : '')
     if (String(message).includes('券卡余额不足')) {
@@ -1239,7 +1245,7 @@ async function submitOrder() {
   } finally { submittingOrder.value = false }
 }
 async function refreshOrderState() {
-  try { await Promise.all([loadOrders(), loadAssets(), loadHome()]); ok('订单与酒卡余额已刷新') } catch (e) { fail(e) }
+  try { await Promise.all([loadOrders(), loadAssets(), loadHome()]); ok('订单与卡余额已刷新') } catch (e) { fail(e) }
 }
 function openProfile() { profileName.value=me.value?.nickname || '顾客'; profileError.value=''; profileOpen.value=true }
 async function submitProfile() {
@@ -1537,7 +1543,7 @@ onBeforeUnmount(() => {
 
     <template v-if="tab==='order'">
       <div class="service-page">
-        <div class="service-head"><h2>店内服务</h2><p>{{ onlinePayment.enabled ? '酒卡点单 · 套餐在线购买' : '酒卡点单 · 套餐咨询' }}</p></div>
+        <div class="service-head"><h2>店内服务</h2><p>{{ onlinePayment.enabled ? '卡券点单 · 套餐在线购买' : '卡券点单 · 套餐咨询' }}</p></div>
         <div class="service-balance">
           <div class="service-balance-item"><small>酒卡余额</small><b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }}</b><em>张</em></div>
           <div class="service-balance-item"><small>店内余额</small><b>{{ money(serviceWalletBalance) }}</b></div>
@@ -1574,7 +1580,7 @@ onBeforeUnmount(() => {
                 <p class="service-card-desc">{{ i.description || i.unit || '店内饮品' }}</p>
                 <div v-for="sku in i.skus || []" :key="sku.id" class="service-sku">
                   <span class="service-sku-name">{{ specText(sku) }}</span>
-                  <span class="service-sku-price">{{ serviceUnitsText(sku.unitsPrice) }}</span>
+                  <span class="service-sku-price">{{ serviceUnitsText(sku.unitsPrice, sku.drinkCardItemId) }}</span>
                   <button type="button" class="service-plus" :disabled="!sku.drinkCardItemId || !sku.unitsPrice" :aria-label="'添加 ' + i.name" @click="addCart(i, sku)">＋</button>
                 </div>
                 <p v-if="!(i.skus || []).length" class="service-card-desc">暂无可用规格</p>
@@ -1584,12 +1590,12 @@ onBeforeUnmount(() => {
             <div v-if="selectedServiceCategory?.name === '套餐' && visibleServicePackages.length" class="service-package-hint">套餐需向荷官报名称，由荷官 POS 收款后发放游戏卡和酒卡。</div>
           </section>
         </div>
-        <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="refreshOrderState">刷新状态</button><span>{{ orders.length }} 单</span></div><div class="c-card"><div class="order-row" v-for="o in orders" :key="o.id"><div class="c-row"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD' ? '饮品酒卡单' : '套餐 POS 单' }}</span><b>{{ o.deliveryType==='DRINK_CARD' ? cardUnits(o.drinkCardUnits) : money(o.totalCent) }}</b><span class="tag">{{ orderStatusText(o) }}</span></div><p class="muted">{{ o.itemCount }} 行商品 · {{ o.deliveryPosition || '位置未填写' }}<template v-if="o.remark"> · {{ o.remark }}</template></p></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
+        <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="refreshOrderState">刷新状态</button><span>{{ orders.length }} 单</span></div><div class="c-card"><div class="order-row" v-for="o in orders" :key="o.id"><div class="c-row"><span>#{{ o.id }} · {{ o.deliveryType==='GAME_CARD' ? '饮品游戏卡单' : o.deliveryType==='DRINK_CARD' ? '饮品酒卡单' : '套餐 POS 单' }}</span><b>{{ o.deliveryType==='GAME_CARD' ? o.drinkCardUnits + ' 张游戏卡' : o.deliveryType==='DRINK_CARD' ? cardUnits(o.drinkCardUnits) : money(o.totalCent) }}</b><span class="tag">{{ orderStatusText(o) }}</span></div><p class="muted">{{ o.itemCount }} 行商品 · {{ o.deliveryPosition || '位置未填写' }}<template v-if="o.remark"> · {{ o.remark }}</template></p></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
       </div>
       <div class="service-cart-bar">
         <button type="button" class="service-cart-summary" :disabled="!cart.length" aria-label="查看购物车" @click="cartOpen = true">
           <span class="service-cart-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.2 11.2h11.1L20 7H6.2" /><circle cx="9" cy="20" r="1.4" /><circle cx="18" cy="20" r="1.4" /></svg><em v-if="cartCount">{{ cartCount }}</em></span>
-          <span class="service-cart-total"><small>总价</small><b>{{ serviceUnitsText(cartTotalUnits) }}</b></span>
+          <span class="service-cart-total"><small>总价</small><b>{{ serviceUnitsText(cartTotalUnits, cartCardId) }}</b></span>
         </button>
         <button type="button" class="service-cart-confirm" :disabled="!cart.length" @click="cartOpen = true">确认下单</button>
       </div>
@@ -1618,10 +1624,10 @@ onBeforeUnmount(() => {
   </div>
 
     <div v-if="cartOpen" class="c-modal-bg" @click.self="cartOpen=false"><div class="c-modal service-cart-modal" role="dialog" aria-modal="true" aria-labelledby="service-cart-title">
-      <div class="c-row"><h3 id="service-cart-title">购物车</h3><span class="tag gold">{{ serviceUnitsText(cartTotalUnits) }}</span><button type="button" class="st-btn ghost sm" @click="cartOpen=false">关闭</button></div>
+      <div class="c-row"><h3 id="service-cart-title">购物车</h3><span class="tag gold">{{ serviceUnitsText(cartTotalUnits, cartCardId) }}</span><button type="button" class="st-btn ghost sm" @click="cartOpen=false">关闭</button></div>
       <div v-if="!cart.length" class="c-empty">购物车为空</div>
       <div v-for="(x,i) in cart" :key="x.key" class="service-cart-line">
-        <div class="service-cart-line-main"><b>{{ x.name }}</b><small>{{ x.spec }} · {{ serviceUnitsText(x.units) }} / 件</small></div>
+        <div class="service-cart-line-main"><b>{{ x.name }}</b><small>{{ x.spec }} · {{ serviceUnitsText(x.units, x.drinkCardItemId) }} / 件</small></div>
         <div class="qty"><button type="button" aria-label="减少数量" @click="changeCartQuantity(x,-1)">−</button><b>{{ x.quantity }}</b><button type="button" aria-label="增加数量" @click="changeCartQuantity(x,1)">＋</button></div>
         <button type="button" class="mini" @click="removeCart(i)">删</button>
       </div>
@@ -1633,8 +1639,8 @@ onBeforeUnmount(() => {
       </select>
       <div v-else class="order-input delivery-bound">{{ activeDeliveryPosition }}</div>
       <textarea v-model="orderRemark" class="order-input" maxlength="255" placeholder="整单备注（可选）"></textarea>
-      <button type="button" class="c-primary" style="margin-top:10px" :disabled="submittingOrder || !cart.length" @click="submitOrder">{{ submittingOrder ? '核销中…' : `确认核销 ${serviceUnitsText(cartTotalUnits)} 并下单` }}</button>
-      <div class="privacy">提交即由服务端核销本人酒卡，不收取现金、POS、钱包或欠费；余额不足不会生成订单。</div>
+      <button type="button" class="c-primary" style="margin-top:10px" :disabled="submittingOrder || !cart.length" @click="submitOrder">{{ submittingOrder ? '核销中…' : `确认核销 ${serviceUnitsText(cartTotalUnits, cartCardId)} 并下单` }}</button>
+      <div class="privacy">提交即由服务端扣减所选卡种，不收取现金、POS、钱包或欠费；余额不足不会生成订单。</div>
     </div></div>
 
     <div v-if="servicePackageOpen" class="c-modal-bg" @click.self="servicePackageOpen=null"><div class="c-modal service-package-modal" role="dialog" aria-modal="true" aria-labelledby="service-package-title">
@@ -1729,8 +1735,8 @@ onBeforeUnmount(() => {
       </template><p v-else class="error">{{ seatResult.moveHint || '未找到当前门店开放落座的有效桌位，请联系工作人员。' }}</p>
     </div></div>
     <div v-if="drinkCardShortageOpen" class="c-modal-bg prompt-overlay" role="alertdialog" aria-modal="true" aria-labelledby="drink-card-shortage-title"><div class="c-modal prompt-modal">
-      <h3 id="drink-card-shortage-title">酒卡余额不足</h3>
-      <p>本单需要 {{ cardUnits(cartTotalUnits) }}，目前可用 {{ cardUnits(myAssets.drinkCardUnits) }}。请联系工作人员购买酒卡，到账后刷新资产再下单。</p>
+      <h3 id="drink-card-shortage-title">{{ gamePrice(cartCardId) ? '游戏卡' : '酒卡' }}余额不足</h3>
+      <p>本单需要 {{ serviceUnitsText(cartTotalUnits, cartCardId) }}，目前可用 {{ serviceUnitsText(availableCards, cartCardId) }}。请联系工作人员补充相应卡种，到账后刷新资产再下单。</p>
       <button class="c-primary" @click="drinkCardShortageOpen=false">知道了</button>
     </div></div>
     <div v-if="seatRemovalNotice" class="c-modal-bg prompt-overlay" role="alertdialog" aria-modal="true" aria-labelledby="seat-removal-title"><div class="c-modal prompt-modal">

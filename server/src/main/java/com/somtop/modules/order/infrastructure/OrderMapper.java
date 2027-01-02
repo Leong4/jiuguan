@@ -33,7 +33,7 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
                          @Param("offset") int offset, @Param("limit") int limit);
 
     String DEALER_SCOPE = "WHERE o.tenant_id=#{tenantId} AND o.store_id=#{storeId} AND o.deleted_at IS NULL " +
-            "AND o.delivery_type='DRINK_CARD' AND EXISTS (SELECT 1 FROM bt_dealer_table_assignment a " +
+            "AND o.delivery_type IN ('DRINK_CARD','GAME_CARD') AND EXISTS (SELECT 1 FROM bt_dealer_table_assignment a " +
             "WHERE a.tenant_id=o.tenant_id AND a.store_id=o.store_id AND a.battle_id=o.delivery_battle_id " +
             "AND a.table_id=o.delivery_table_id AND a.dealer_id=#{dealerId} AND a.ended_at IS NULL) " +
             "AND (#{status} IS NULL OR o.status=#{status}) " +
@@ -56,7 +56,7 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             "ON a.tenant_id=o.tenant_id AND a.store_id=o.store_id AND a.battle_id=o.delivery_battle_id " +
             "AND a.table_id=o.delivery_table_id AND a.dealer_id=#{dealerId} AND a.ended_at IS NULL " +
             "WHERE o.id=#{orderId} AND o.tenant_id=#{tenantId} AND o.store_id=#{storeId} " +
-            "AND o.delivery_type='DRINK_CARD' AND o.deleted_at IS NULL")
+            "AND o.delivery_type IN ('DRINK_CARD','GAME_CARD') AND o.deleted_at IS NULL")
     long countDealerOrderAccess(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
             @Param("dealerId") Long dealerId, @Param("orderId") Long orderId);
 
@@ -68,7 +68,7 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             "AND a.ended_at IS NULL AND b.deleted_at IS NULL AND t.deleted_at IS NULL " +
             "AND (b.status IN (1,2) OR (b.status=3 AND EXISTS (SELECT 1 FROM od_order o " +
             "WHERE o.tenant_id=a.tenant_id AND o.store_id=a.store_id AND o.delivery_battle_id=a.battle_id " +
-            "AND o.delivery_table_id=a.table_id AND o.delivery_type='DRINK_CARD' AND o.status=1 AND o.deleted_at IS NULL))) " +
+            "AND o.delivery_table_id=a.table_id AND o.delivery_type IN ('DRINK_CARD','GAME_CARD') AND o.status=1 AND o.deleted_at IS NULL))) " +
             "ORDER BY CASE b.status WHEN 2 THEN 0 WHEN 1 THEN 1 ELSE 2 END,a.id DESC LIMIT 1")
     Map<String, Object> currentDealerTable(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
             @Param("dealerId") Long dealerId);
@@ -86,14 +86,14 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
 
     @InterceptorIgnore(tenantLine = "true")
     @Select(VIEW_SQL + "WHERE o.tenant_id=#{tenantId} AND o.store_id=#{storeId} AND o.id > #{afterId} " +
-            "AND o.delivery_type='DRINK_CARD' AND o.status=1 AND o.deleted_at IS NULL " +
+            "AND o.delivery_type IN ('DRINK_CARD','GAME_CARD') AND o.status=1 AND o.deleted_at IS NULL " +
             "ORDER BY o.id ASC LIMIT #{limit}")
     List<OrderView> newDrinkOrders(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
                                    @Param("afterId") long afterId, @Param("limit") int limit);
 
     @InterceptorIgnore(tenantLine = "true")
     @Select(VIEW_SQL + "WHERE o.tenant_id=#{tenantId} AND o.store_id=#{storeId} AND o.id > #{afterId} " +
-            "AND o.delivery_type='DRINK_CARD' AND o.status=1 AND o.deleted_at IS NULL " +
+            "AND o.delivery_type IN ('DRINK_CARD','GAME_CARD') AND o.status=1 AND o.deleted_at IS NULL " +
             "AND EXISTS (SELECT 1 FROM bt_dealer_table_assignment a " +
             "WHERE a.tenant_id=o.tenant_id AND a.store_id=o.store_id AND a.battle_id=o.delivery_battle_id " +
             "AND a.table_id=o.delivery_table_id AND a.dealer_id=#{dealerId} AND a.ended_at IS NULL) " +

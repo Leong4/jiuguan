@@ -50,11 +50,11 @@ public class OrderExportService {
             }
             writeTable(wb, wb.createSheet("订单列表"), new String[]{
                     "订单ID", "玩家SID", "玩家昵称", "商品", "位置", "经手人", "经手人账号", "类型", "状态",
-                    "下单时间", "完成时间", "支付方式", "实收金额(元)", "酒卡扣减(张)", "退款金额(元)", "备注"
+                    "下单时间", "完成时间", "支付方式", "实收金额(元)", "结算卡扣减(张)", "退款金额(元)", "备注"
             }, summary);
             writeTable(wb, wb.createSheet("订单明细"), new String[]{
                     "订单ID", "玩家SID", "玩家昵称", "商品名称", "规格/编码", "商品类型", "数量", "现金单价(元)",
-                    "酒卡单价(张)", "位置", "经手人", "经手人账号", "类型", "状态", "下单时间", "备注"
+                    "结算卡单价(张)", "位置", "经手人", "经手人账号", "类型", "状态", "下单时间", "备注"
             }, lines);
             writeInfo(wb, normalized, status, kw, list.size(), lines.size());
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -104,7 +104,7 @@ public class OrderExportService {
                 o.id(), o.sid(), o.playerName(), o.productSummary(), blank(o.deliveryPosition()),
                 handlerName(o), handlerAccount(o), orderType(o), orderStatus(o),
                 time(o.createdAt()), time(o.completedAt()), paymentSummary(o, detail.payments()),
-                money(o.paidCent()), cardQty(o.drinkCardUnits()), money(o.refundedCent()), blank(o.remark())
+                money(o.paidCent()), "GAME_CARD".equals(o.deliveryType()) ? o.drinkCardUnits() : cardQty(o.drinkCardUnits()), money(o.refundedCent()), blank(o.remark())
         };
     }
 
@@ -113,7 +113,7 @@ public class OrderExportService {
         String name = text(snapshot, "name", "商品 #" + item.itemId());
         long cardUnits = snapshot.path("drinkCardUnits").asLong(0);
         Object cashPrice = item.unitPriceCent() != null && item.unitPriceCent() > 0 ? item.unitPriceCent() / 100.0 : "—";
-        Object cardPrice = cardUnits > 0 ? cardUnits / 1000.0 : "—";
+        Object cardPrice = cardUnits > 0 ? cardUnits / ("GAME_CARD".equals(o.deliveryType()) ? 1.0 : 1000.0) : "—";
         return new Object[]{
                 o.id(), o.sid(), o.playerName(), name, blank(text(snapshot, "skuCode", "")),
                 itemType(text(snapshot, "itemType", "")), item.quantity() == null ? 0 : item.quantity(),
@@ -137,7 +137,7 @@ public class OrderExportService {
         r = info(sheet, r, "订单数量", orderCount);
         r = info(sheet, r, "明细行数", lineCount);
         r = info(sheet, r, "经手人口径", "记录员工创建订单/确认套餐/确认送达的员工；顾客 H5 下单在确认送达后记录经手人。未确认显示“待确认”。");
-        r = info(sheet, r, "说明", "订单列表为每单一行；订单明细为每个商品行一行。支付方式为订单收款方式，酒卡扣减为订单使用的酒卡张数。");
+        r = info(sheet, r, "说明", "订单列表为每单一行；订单明细为每个商品行一行。支付方式为订单收款方式，结算卡扣减为订单使用的对应卡种张数。");
         sheet.setColumnWidth(0, 4200);
         sheet.setColumnWidth(1, 16000);
     }
@@ -199,7 +199,7 @@ public class OrderExportService {
     }
 
     private String orderType(OrderVO o) {
-        return "PACKAGE_POS".equals(o.deliveryType()) ? "POS 机支付" : "PACKAGE_ONLINE".equals(o.deliveryType()) ? "在线支付" : "DRINK_CARD".equals(o.deliveryType()) ? "酒卡支付" : "其他订单";
+        return "PACKAGE_POS".equals(o.deliveryType()) ? "POS 机支付" : "PACKAGE_ONLINE".equals(o.deliveryType()) ? "在线支付" : "GAME_CARD".equals(o.deliveryType()) ? "游戏卡支付" : "DRINK_CARD".equals(o.deliveryType()) ? "酒卡支付" : "其他订单";
     }
 
     private String orderStatus(OrderVO o) {
@@ -219,6 +219,7 @@ public class OrderExportService {
     }
 
     private String paymentSummary(OrderVO o, List<PaymentEntity> payments) {
+        if ("GAME_CARD".equals(o.deliveryType())) return "游戏卡支付";
         if ("DRINK_CARD".equals(o.deliveryType())) return "酒卡支付";
         if (payments == null || payments.isEmpty()) return "—";
         return payments.stream().map(p -> method(p.method) + " ¥" + String.format(Locale.ROOT, "%.2f", cents(p.amountCent)))
